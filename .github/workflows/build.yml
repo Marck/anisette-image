@@ -32,7 +32,6 @@ on:
   workflow_dispatch:
 
 env:
-  REGISTRY: ghcr.io
   IMAGE_NAME: ghcr.io/marck/anisette-v3-server
   UPSTREAM_REPO: Dadoum/anisette-v3-server
   # renovate: datasource=git-refs depName=Dadoum/anisette-v3-server currentValue=main
@@ -43,12 +42,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # GitHub disables scheduled workflows after 60 days of *repository* inactivity —
-  # and this repo is deliberately quiet: Renovate only touches it when upstream
-  # moves. The usual fix, gautamkrishnar/keepalive-workflow, was blocked by GitHub
-  # in April 2025, so we do the same thing inline: push an empty commit when the
-  # last one is older than 45 days, which resets the inactivity clock. Pushes made
-  # with GITHUB_TOKEN don't trigger workflows, so this can't loop.
+  # Keeps the schedule enabled: this repo is quiet, and GitHub disables schedules
+  # after 60 days without a commit.
   keepalive:
     name: Keep the schedule alive
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -56,23 +51,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: true
-
-      - name: Push an empty commit if the repo has gone quiet
-        run: |
-          set -euo pipefail
-          age=$(( ( $(date +%s) - $(git log -1 --format=%ct) ) / 86400 ))
-          echo "Last commit was ${age} day(s) ago."
-          if [ "${age}" -lt 45 ]; then
-            echo "Below the 45-day threshold — nothing to do."
-            exit 0
-          fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit --allow-empty -m 'chore: keepalive so the scheduled build stays enabled'
-          git push
+      - uses: Marck/actions/keepalive@b0d26b65a7c88f8230e52fde20f9763516ad3cc0 # v1.1.1
 
   # Builds the image and asserts the things that actually broke SideStore before
   # publishing: the server binary, the non-root user, and — critically — the
@@ -91,7 +70,7 @@ jobs:
           context: "https://github.com/${{ env.UPSTREAM_REPO }}.git#${{ env.UPSTREAM_REF }}"
           load: true
           tags: anisette:smoke
-          cache-from: type=gha,scope=linux/amd64
+          cache-from: type=gha,scope=linux-amd64
 
       - name: Verify binary, non-root user, and PR#47 provisioning folder
         run: |
@@ -128,52 +107,17 @@ jobs:
         id: ref
         run: echo "short=${UPSTREAM_REF:0:7}" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      - name: Log in to GHCR
-        if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/heads/renovate/')
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+      - name: Build, scan and push by digest
+        uses: Marck/actions/build-image@b0d26b65a7c88f8230e52fde20f9763516ad3cc0 # v1.1.1
         with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
-        with:
-          images: ${{ env.IMAGE_NAME }}
+          image: ${{ env.IMAGE_NAME }}
+          context: "https://github.com/${{ env.UPSTREAM_REPO }}.git#${{ env.UPSTREAM_REF }}"
+          platforms: ${{ matrix.platform }}
+          push: ${{ github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/heads/renovate/') }}
+          digest-only: "true"
           tags: |
             type=raw,value=upstream-${{ steps.ref.outputs.short }}
             type=raw,value=latest,enable={{is_default_branch}}
-
-      - name: Build and push by digest
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: "https://github.com/${{ env.UPSTREAM_REPO }}.git#${{ env.UPSTREAM_REF }}"
-          platforms: ${{ matrix.platform }}
-          labels: ${{ steps.meta.outputs.labels }}
-          outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/heads/renovate/') }}
-          cache-from: type=gha,scope=${{ matrix.platform }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
-
-      - name: Export digest
-        if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/heads/renovate/')
-        run: |
-          mkdir -p /tmp/digests
-          digest="${{ steps.build.outputs.digest }}"
-          touch "/tmp/digests/${digest#sha256:}"
-
-      - name: Upload digest
-        if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/heads/renovate/')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: digests-${{ matrix.platform == 'linux/amd64' && 'amd64' || 'arm64' }}
-          path: /tmp/digests/*
-          if-no-files-found: error
-          retention-days: 1
 
   merge:
     name: Merge manifests and push
@@ -189,41 +133,10 @@ jobs:
         id: ref
         run: echo "short=${UPSTREAM_REF:0:7}" >> "$GITHUB_OUTPUT"
 
-      - name: Download digests
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - name: Tag the multi-arch image
+        uses: Marck/actions/merge-image@b0d26b65a7c88f8230e52fde20f9763516ad3cc0 # v1.1.1
         with:
-          path: /tmp/digests
-          pattern: digests-*
-          merge-multiple: true
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      - name: Log in to GHCR
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
-        with:
-          images: ${{ env.IMAGE_NAME }}
+          image: ${{ env.IMAGE_NAME }}
           tags: |
             type=raw,value=upstream-${{ steps.ref.outputs.short }}
             type=raw,value=latest,enable={{is_default_branch}}
-
-      - name: Create and push multi-platform manifest
-        working-directory: /tmp/digests
-        run: |
-          mapfile -t tag_args < <(jq -r '.tags[] | "-t", .' <<< "$DOCKER_METADATA_OUTPUT_JSON")
-          refs=()
-          for d in *; do refs+=("${{ env.IMAGE_NAME }}@sha256:$d"); done
-          docker buildx imagetools create "${tag_args[@]}" "${refs[@]}"
-
-      - name: Inspect image
-        run: |
-          docker buildx imagetools inspect \
-            ${{ env.IMAGE_NAME }}:upstream-${{ steps.ref.outputs.short }}
