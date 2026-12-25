@@ -1,79 +1,66 @@
 # anisette-image
 
-Mirror-build of [**dadoum/anisette-v3-server**](https://github.com/Dadoum/anisette-v3-server)
-to **`ghcr.io/marck/anisette-v3-server`** — a fresh, reproducible, multi-arch image consumed by the
-[`anisette` Helm chart](https://github.com/Marck/helm-charts/tree/main/helm-charts/anisette) for
-[SideStore](https://sidestore.io).
+Builds [**anisette-server-rs**](https://github.com/fdkevin0/anisette-server-rs) as
+**`ghcr.io/marck/anisette-server-rs`** (amd64 and arm64) for the
+[`anisette` Helm chart](https://github.com/Marck/helm-charts/tree/main/apps/anisette), which
+[SideStore](https://sidestore.io) uses to sign in to Apple.
 
-## Why this exists
+## Why this server
 
-Upstream only ever publishes a single **`latest`** Docker tag, and that image is **~a year stale**.
-It predates a series of fixes that the SideStore login path needs — most importantly the pre-created
-provisioning folder from [upstream PR #47](https://github.com/Dadoum/anisette-v3-server/pull/47).
-Running the stale `latest` produces `generic libc/file manipulation error (-45054)` at provisioning,
-because the Apple ADI lib does a *non-recursive* `mkdir(<runtimeDir>/anisette-v3/provisioning/<uuid>)`
-whose parent doesn't exist.
-
-Rather than guess which upstream commit fixes things, this repo **builds upstream's own Dockerfile at
-a pinned commit** and publishes the result to our registry. Updates are deliberate: Renovate raises a
-PR to bump the pin, and CI refuses to publish an image that's missing the provisioning folder.
+This repo used to build [dadoum/anisette-v3-server](https://github.com/Dadoum/anisette-v3-server).
+That server runs Apple's Android library but presents itself as a Mac, and Apple now refuses that:
+registering a device fails with `-29003` (*possible environment mismatch*). anisette-server-rs has the
+same v3 interface and can run Apple's Windows library, which Apple still accepts (tested on
+2026-12-25). The last build of the old image stays available as `ghcr.io/marck/anisette-v3-server`.
 
 ## How it works
 
-- **No vendored Dockerfile.** The build context is upstream's repo at the pinned commit
-  (`buildx` git context), so we always build their exact, current Dockerfile —
-  see [`.github/workflows/build.yml`](.github/workflows/build.yml).
-- **Pinned upstream commit.** `UPSTREAM_REF` in the workflow `env:` is a 40-char commit SHA.
-- **Renovate** ([`renovate.json`](renovate.json)) tracks `Dadoum/anisette-v3-server`’s `main` via the
-  `git-refs` datasource and opens a PR to bump `UPSTREAM_REF` when upstream moves. Never auto-merged —
-  an upstream bump can change provisioning behaviour and is only fully verifiable with a real device.
+- **Pinned upstream commit.** `UPSTREAM_REF` in the [`Dockerfile`](Dockerfile). Renovate proposes a
+  newer one, never automerged: only a real sign-in proves that Apple still accepts it.
+- **Patches.** [`patches/`](patches) holds fixes upstream has not merged yet. Now one:
+  [accept hex identifiers](https://github.com/fdkevin0/anisette-server-rs/pull/33), which SideStore 0.7
+  sends. A patch that upstream has merged is skipped, and the build log says to delete it.
+- **Apple's library is not in the image.** `fetch-coreadi` downloads the iTunes installer from Apple,
+  takes `CoreADI.dll` out of it and verifies the hashes from upstream's manifest. It skips all that when
+  the right version is already in `/data`. The chart runs it as an init container.
+- **Smoke test.** [`tests/smoke.sh`](tests/smoke.sh) runs before publishing, on both processor types, the
+  way the chart runs the image. It never registers a device with Apple.
 - **Weekly rebuild and check.** Every Monday the image is rebuilt without the build cache, to pick up
   Debian security fixes. `check.yml` then scans it and opens an issue if a high or critical
   vulnerability with a fix is left.
   Tick a box in that issue to let Renovate install an update it is holding back; `renovate.yml`
   passes it on.
-- **Smoke gate.** Before publishing, CI builds the image and asserts the server binary, the non-root
-  `Alcoholic` user, and the **`/opt/anisette-v3/provisioning`** folder (PR #47) all exist. A pin that
-  predates PR #47 fails the build.
-- **Multi-arch.** `linux/amd64` + `linux/arm64`, built per-platform then merged into one manifest.
-
-## Tags
 
 | Tag | Meaning |
 |-----|---------|
-| `latest` | Newest build from the default branch |
-| `upstream-<short-sha>` | The pinned upstream commit this image was built from |
+| `latest` | Newest build from `main` |
+| `upstream-<short-sha>` | Newest build of that upstream commit |
 
-## Updating the upstream pin
-
-1. Let Renovate open the bump PR (or edit `UPSTREAM_REF` by hand to a newer commit SHA from
-   `Dadoum/anisette-v3-server@main`).
-2. CI builds + smoke-tests it. Merge to `main` → the image publishes to GHCR.
-3. The Helm chart pulls `:latest` (Renovate there pins it by digest), so ArgoCD rolls it out.
-4. **Verify on a device** — sign in via SideStore — since provisioning can't be checked in CI.
+The chart pins `latest` by digest, and Renovate there rolls out each new build.
 
 ## One-time setup
 
-After the **first** successful publish, make the GHCR package **public** so the cluster can pull it
-without an imagePullSecret (the `anisette` chart is intentionally secret-free):
+After the first publish, make the package public, so the cluster can pull it without a secret:
+GitHub, your profile, **Packages**, `anisette-server-rs`, **Package settings**, **Change visibility**,
+**Public**.
 
-> GitHub → your profile → **Packages** → `anisette-v3-server` → **Package settings** →
-> **Change visibility** → **Public**.
-
-## Local build (podman)
+## Local build and run (podman)
 
 ```bash
-# Build upstream's Dockerfile at the pinned commit, exactly like CI:
-REF=$(grep -oE 'UPSTREAM_REF: *"[a-f0-9]{40}"' .github/workflows/build.yml | grep -oE '[a-f0-9]{40}')
-podman build -t anisette-v3-server:local "https://github.com/Dadoum/anisette-v3-server.git#${REF}"
-
-# Confirm the -45054 fix (PR #47) is present:
-podman run --rm --entrypoint sh anisette-v3-server:local -c \
-  'test -d /opt/anisette-v3/provisioning && echo "provisioning folder OK"'
+podman build --build-arg CARGO_BUILD_JOBS=3 -t anisette-server-rs:local .
+ENGINE=podman tests/smoke.sh anisette-server-rs:local
 ```
 
-## History
+To run it, fetch the library once and start the server. It registers a new anonymous device with Apple
+on its first start and keeps it in the volume:
 
-This repo previously built `altserver-wifi` (AltServer-Linux + netmuxd). That approach is a dead end on
-iOS 17+ (Apple moved on-device services behind RemoteXPC), so it was replaced by SideStore + a
-self-hosted anisette server. The build pipeline was repurposed here.
+```bash
+podman run --rm -v anisette:/data --entrypoint fetch-coreadi anisette-server-rs:local
+podman run --rm -v anisette:/data -p 127.0.0.1:6969:6969 anisette-server-rs:local
+curl -s http://127.0.0.1:6969/v3/client_info
+```
+
+## License
+
+anisette-server-rs is [GPL-2.0](https://github.com/fdkevin0/anisette-server-rs/blob/main/LICENSE). The
+source of each image is the commit in the `Dockerfile` plus `patches/`.

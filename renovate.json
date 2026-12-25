@@ -6,19 +6,19 @@
   ],
   "customManagers": [
     {
-      "description": "Track the pinned upstream commit we mirror-build (UPSTREAM_REF in the build workflow). git-refs against the main branch raises a PR to bump the digest when upstream moves.",
+      "description": "Track the pinned upstream commit (UPSTREAM_REF in the Dockerfile). git-refs against the main branch proposes a new digest when upstream moves.",
       "customType": "regex",
-      "managerFilePatterns": ["/^\\.github/workflows/build\\.ya?ml$/"],
+      "managerFilePatterns": ["/^Dockerfile$/"],
       "matchStrings": [
-        "datasource=git-refs depName=(?<depName>\\S+) currentValue=(?<currentValue>\\S+)\\s+UPSTREAM_REF:\\s*\"(?<currentDigest>[a-f0-9]{40})\""
+        "datasource=git-refs depName=(?<depName>\\S+) currentValue=(?<currentValue>\\S+)\\s+ARG UPSTREAM_REF=(?<currentDigest>[a-f0-9]{40})"
       ],
       "datasourceTemplate": "git-refs"
     }
   ],
   "packageRules": [
     {
-      "description": "anisette-v3-server bundles Apple's closed-source ADI libs and a D build; an upstream bump can change provisioning behaviour and can only be fully verified with a real device. Never auto-merge — review + the CI smoke build (which asserts the PR #47 provisioning folder) gate each bump.",
-      "matchDepNames": ["Dadoum/anisette-v3-server"],
+      "description": "Upstream is young, and only a real sign-in proves that Apple still accepts it. Never automerge: review the diff, let the smoke test pass, then sign in once from SideStore.",
+      "matchDepNames": ["fdkevin0/anisette-server-rs"],
       "automerge": false
     }
   ]

@@ -1,0 +1,142 @@
+diff --git a/crates/anisette/src/protocol.rs b/crates/anisette/src/protocol.rs
+index 0405fc2..613fa52 100644
+--- a/crates/anisette/src/protocol.rs
++++ b/crates/anisette/src/protocol.rs
+@@ -3,7 +3,10 @@ pub use crate::binary::verify_sha256;
+ use base64::{Engine, engine::general_purpose::STANDARD};
+ use serde::{Deserialize, Serialize};
+ use std::{collections::BTreeMap, fmt, num::NonZeroU64};
+-use uuid::{Uuid, fmt::Hyphenated};
++use uuid::{
++    Uuid,
++    fmt::{Hyphenated, Simple},
++};
+ 
+ pub const DSID: i64 = -2;
+ pub const ADI_ERR_NOT_PROVISIONED: i32 = -45061;
+@@ -176,14 +179,21 @@ impl Identifier {
+         self.0.into_bytes()
+     }
+ 
+-    /// Decodes an identifier from its standard Base64 representation.
++    /// Decodes a V3 identifier from padded standard Base64 or unhyphenated hex.
++    /// The alphabets overlap, but 16 bytes encode to 24 or 32 characters respectively.
+     ///
+     /// # Errors
+-    /// Returns an error unless standard Base64 decodes to exactly 16 bytes.
++    /// Returns an error unless the input encodes exactly 16 bytes in one of these formats.
+     pub fn decode(encoded: &str) -> Result<Self, InputError> {
+         let mut bytes = [0; 16];
+-        match STANDARD.decode_slice(encoded, &mut bytes) {
+-            Ok(16) => Ok(Self::from_bytes(bytes)),
++        match encoded.len() {
++            24 if STANDARD.decode_slice(encoded, &mut bytes) == Ok(16) => {
++                Ok(Self::from_bytes(bytes))
++            }
++            Simple::LENGTH => encoded
++                .parse::<Simple>()
++                .map(|uuid| Self(uuid.into_uuid()))
++                .map_err(|_| InputError::InvalidIdentifier),
+             _ => Err(InputError::InvalidIdentifier),
+         }
+     }
+@@ -251,7 +261,7 @@ impl HeadersRequest {
+     /// Decodes the identifier and opaque state from a header request.
+     ///
+     /// # Errors
+-    /// Returns an error for malformed Base64, an identifier other than 16 bytes, or empty or oversized state.
++    /// Returns an error for an invalid identifier or empty, oversized, or malformed Base64 state.
+     pub fn decode(&self) -> Result<(Identifier, Vec<u8>), InputError> {
+         Ok((
+             Identifier::decode(&self.identifier)?,
+diff --git a/crates/anisette/tests/protocol.rs b/crates/anisette/tests/protocol.rs
+index e3e9ccc..9faca04 100644
+--- a/crates/anisette/tests/protocol.rs
++++ b/crates/anisette/tests/protocol.rs
+@@ -12,6 +12,18 @@ fn identifier_uses_uuid_byte_order_and_android_string_prefix() {
+     assert_eq!(id.android_adi_identifier(), "00112233-4455-66");
+ }
+ 
++#[test]
++fn hex_identifiers_decode_to_the_same_bytes_as_standard_base64() {
++    let expected = Identifier::decode("ABEiM0RVZneImaq7zN3u/w==").unwrap();
++    for hex in [
++        "00112233445566778899aabbccddeeff",
++        "00112233445566778899AABBCCDDEEFF",
++        "00112233445566778899AaBbCcDdEeFf",
++    ] {
++        assert_eq!(Identifier::decode(hex).unwrap().bytes(), expected.bytes());
++    }
++}
++
+ #[test]
+ fn binary_hashes_require_lowercase_and_local_user_ids_use_uppercase() {
+     use anisette::{binary::verify_sha256, provisioning::local_user_id};
+@@ -23,7 +35,7 @@ fn binary_hashes_require_lowercase_and_local_user_ids_use_uppercase() {
+ }
+ 
+ #[test]
+-fn rejects_non_uuid_lengths_and_non_standard_base64() {
++fn rejects_malformed_identifiers_and_wrong_decoded_lengths() {
+     let reject = |input: &str| {
+         assert_eq!(
+             Identifier::decode(input).unwrap_err(),
+@@ -31,9 +43,14 @@ fn rejects_non_uuid_lengths_and_non_standard_base64() {
+         );
+     };
+     reject("");
++    reject("00112233445566778899aabbccddeef");
++    reject("00112233445566778899aabbccddeeff0");
++    reject("00112233445566778899aabbccddeefg");
++    reject("00112233-4455-6677-8899-aabbccddeeff");
+     reject(&STANDARD.encode([0]));
+     reject(&STANDARD.encode([0; 15]));
+     reject(&STANDARD.encode([0; 17]));
++    reject(&STANDARD.encode([0; 18]));
+     reject(&STANDARD.encode([0; 32]));
+     reject("!");
+     reject("ABEiM0RVZneImaq7zN3u_w==");
+diff --git a/crates/anisette/tests/session.rs b/crates/anisette/tests/session.rs
+index d7f0cd8..bdbcbe6 100644
+--- a/crates/anisette/tests/session.rs
++++ b/crates/anisette/tests/session.rs
+@@ -1,6 +1,6 @@
+ //! State-machine tests with a fake backend; these do not validate Apple provisioning or OTPs.
+ use anisette::{
+-    protocol::{EndMessage, MAX_MESSAGE_BYTES},
++    protocol::{EndMessage, HeadersRequest, Identifier, MAX_MESSAGE_BYTES},
+     session::{ProvisioningContext, Session},
+ };
+ use serde_json::{Value, json};
+@@ -102,6 +102,31 @@ fn handshake_is_ordered_and_success_drops_without_cancel() {
+     assert_eq!(c.routing, None);
+ }
+ 
++#[test]
++fn hex_identifier_is_consistent_across_provisioning_and_headers() {
++    let hex = "00112233445566778899aabbccddeeff";
++    let expected = Identifier::decode("ABEiM0RVZneImaq7zN3u/w==").unwrap();
++    let mut session = Session::new();
++    let message = serde_json::to_vec(&json!({"identifier": hex})).unwrap();
++    let reply = session.receive::<_, ()>(&message, |id| {
++        assert_eq!(id, expected);
++        Ok(Fake {
++            calls: Rc::default(),
++            cpim: CPIM,
++            state: STATE,
++        })
++    });
++    assert_eq!(reply, Some(json!({"result":"GiveStartProvisioningData"})));
++    start(&mut session);
++    let finish = send(&mut session, json!({"ptm":"cA==","tk":"dA=="}));
++    let request: HeadersRequest = serde_json::from_value(json!({
++        "identifier": hex,
++        "adi_pb": finish["adi_pb"],
++    }))
++    .unwrap();
++    assert_eq!(request.decode().unwrap(), (expected, vec![0, 255]));
++}
++
+ #[test]
+ fn extended_finish_forwards_the_clients_exact_routing_value() {
+     let calls = Rc::default();
