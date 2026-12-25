@@ -43,7 +43,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: Marck/actions/keepalive@d12bd46732052ea3e0577eed58b2089dc8233fbf # v1.3.0
+      - uses: Marck/actions/keepalive@6502506a809203f39b98ee75dcafbc9483317cdc # v1.4.0
 
   # Runs the image like the chart does, before anything is published.
   smoke:
@@ -103,7 +103,7 @@ jobs:
         run: echo "short=$(sed -n 's/^ARG UPSTREAM_REF=\(.......\).*/\1/p' Dockerfile)" >> "$GITHUB_OUTPUT"
 
       - name: Build, scan and push by digest
-        uses: Marck/actions/build-image@d12bd46732052ea3e0577eed58b2089dc8233fbf # v1.3.0
+        uses: Marck/actions/build-image@6502506a809203f39b98ee75dcafbc9483317cdc # v1.4.0
         with:
           image: ${{ env.IMAGE_NAME }}
           platforms: ${{ matrix.platform }}
@@ -131,7 +131,7 @@ jobs:
         run: echo "short=$(sed -n 's/^ARG UPSTREAM_REF=\(.......\).*/\1/p' Dockerfile)" >> "$GITHUB_OUTPUT"
 
       - name: Tag the multi-arch image
-        uses: Marck/actions/merge-image@d12bd46732052ea3e0577eed58b2089dc8233fbf # v1.3.0
+        uses: Marck/actions/merge-image@6502506a809203f39b98ee75dcafbc9483317cdc # v1.4.0
         with:
           image: ${{ env.IMAGE_NAME }}
           tags: |
