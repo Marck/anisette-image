@@ -1,0 +1,25 @@
+#!/bin/sh
+# Puts Apple's CoreADI.dll at $ANISETTE_WINDOWS_BINARY, from the iTunes installer on
+# Apple's own site. Does nothing when the right version is already there.
+# URL and hashes come from upstream's manifest; import_itunes verifies every step.
+set -eu
+
+manifest=/usr/share/anisette/windows.json
+dest="$ANISETTE_WINDOWS_BINARY"
+field() { sed -n "s/^ *\"$1\": *\"\([^\"]*\)\".*/\1/p" "$manifest"; }
+
+if [ -f "$dest" ] && echo "$(field binary_sha256)  $dest" | sha256sum --check --status; then
+  echo "CoreADI.dll is present and verified"
+  exit 0
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp" "$dest.new"' EXIT
+rm -f "$dest.new"
+echo "Downloading the iTunes installer from Apple (about 200 MB)..."
+curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+  --connect-timeout 30 --max-time 900 --retry 3 \
+  --output "$tmp/iTunes64Setup.exe" "$(field source)"
+TMPDIR="$tmp" import_itunes "$tmp/iTunes64Setup.exe" "$dest.new"
+chmod 0644 "$dest.new"
+mv -f "$dest.new" "$dest"
