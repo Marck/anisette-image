@@ -26,7 +26,8 @@ on:
     branches:
       - main
   # Weekly rebuild so the debian:stable base picks up security updates even when
-  # the pinned upstream commit hasn't moved.
+  # the pinned upstream commit hasn't moved. Without the cache, which would keep the
+  # old packages.
   schedule:
     - cron: '0 4 * * 1'
   workflow_dispatch:
@@ -51,7 +52,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: Marck/actions/keepalive@bd062e09499be69f5e944b28ad108bab3d1e3f9a # v1.2.0
+      - uses: Marck/actions/keepalive@d12bd46732052ea3e0577eed58b2089dc8233fbf # v1.3.0
 
   # Builds the image and asserts the things that actually broke SideStore before
   # publishing: the server binary, the non-root user, and — critically — the
@@ -69,6 +70,8 @@ jobs:
         with:
           context: "https://github.com/${{ env.UPSTREAM_REPO }}.git#${{ env.UPSTREAM_REF }}"
           load: true
+          no-cache: ${{ github.event_name == 'schedule' }}
+          pull: true
           tags: anisette:smoke
           cache-from: type=gha,scope=linux-amd64
 
@@ -108,13 +111,14 @@ jobs:
         run: echo "short=${UPSTREAM_REF:0:7}" >> "$GITHUB_OUTPUT"
 
       - name: Build, scan and push by digest
-        uses: Marck/actions/build-image@bd062e09499be69f5e944b28ad108bab3d1e3f9a # v1.2.0
+        uses: Marck/actions/build-image@d12bd46732052ea3e0577eed58b2089dc8233fbf # v1.3.0
         with:
           image: ${{ env.IMAGE_NAME }}
           context: "https://github.com/${{ env.UPSTREAM_REPO }}.git#${{ env.UPSTREAM_REF }}"
           platforms: ${{ matrix.platform }}
           push: ${{ github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/heads/renovate/') }}
           digest-only: "true"
+          no-cache: ${{ github.event_name == 'schedule' }}
           tags: |
             type=raw,value=upstream-${{ steps.ref.outputs.short }}
             type=raw,value=latest,enable={{is_default_branch}}
@@ -134,7 +138,7 @@ jobs:
         run: echo "short=${UPSTREAM_REF:0:7}" >> "$GITHUB_OUTPUT"
 
       - name: Tag the multi-arch image
-        uses: Marck/actions/merge-image@bd062e09499be69f5e944b28ad108bab3d1e3f9a # v1.2.0
+        uses: Marck/actions/merge-image@d12bd46732052ea3e0577eed58b2089dc8233fbf # v1.3.0
         with:
           image: ${{ env.IMAGE_NAME }}
           tags: |

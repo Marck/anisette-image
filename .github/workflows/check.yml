@@ -1,0 +1,27 @@
+name: Weekly image check
+
+# Scans the published image for high and critical vulnerabilities that have a fix.
+# build.yml rebuilds every Monday, so whatever is left after that ends up in an issue.
+on:
+  schedule:
+    - cron: "17 7 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+      issues: write
+    steps:
+      - uses: Marck/actions/check-image@d12bd46732052ea3e0577eed58b2089dc8233fbf # v1.3.0
+        with:
+          image: ghcr.io/marck/anisette-v3-server:latest

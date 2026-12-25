@@ -27,6 +27,9 @@ PR to bump the pin, and CI refuses to publish an image that's missing the provis
 - **Renovate** ([`renovate.json`](renovate.json)) tracks `Dadoum/anisette-v3-server`’s `main` via the
   `git-refs` datasource and opens a PR to bump `UPSTREAM_REF` when upstream moves. Never auto-merged —
   an upstream bump can change provisioning behaviour and is only fully verifiable with a real device.
+- **Weekly rebuild and check.** Every Monday the image is rebuilt without the build cache, to pick up
+  Debian security fixes. `check.yml` then scans it and opens an issue if a high or critical
+  vulnerability with a fix is left.
 - **Smoke gate.** Before publishing, CI builds the image and asserts the server binary, the non-root
   `Alcoholic` user, and the **`/opt/anisette-v3/provisioning`** folder (PR #47) all exist. A pin that
   predates PR #47 fails the build.
