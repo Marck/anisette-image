@@ -51,7 +51,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: Marck/actions/keepalive@b0d26b65a7c88f8230e52fde20f9763516ad3cc0 # v1.1.1
+      - uses: Marck/actions/keepalive@bd062e09499be69f5e944b28ad108bab3d1e3f9a # v1.2.0
 
   # Builds the image and asserts the things that actually broke SideStore before
   # publishing: the server binary, the non-root user, and — critically — the
@@ -108,7 +108,7 @@ jobs:
         run: echo "short=${UPSTREAM_REF:0:7}" >> "$GITHUB_OUTPUT"
 
       - name: Build, scan and push by digest
-        uses: Marck/actions/build-image@b0d26b65a7c88f8230e52fde20f9763516ad3cc0 # v1.1.1
+        uses: Marck/actions/build-image@bd062e09499be69f5e944b28ad108bab3d1e3f9a # v1.2.0
         with:
           image: ${{ env.IMAGE_NAME }}
           context: "https://github.com/${{ env.UPSTREAM_REPO }}.git#${{ env.UPSTREAM_REF }}"
@@ -134,7 +134,7 @@ jobs:
         run: echo "short=${UPSTREAM_REF:0:7}" >> "$GITHUB_OUTPUT"
 
       - name: Tag the multi-arch image
-        uses: Marck/actions/merge-image@b0d26b65a7c88f8230e52fde20f9763516ad3cc0 # v1.1.1
+        uses: Marck/actions/merge-image@bd062e09499be69f5e944b28ad108bab3d1e3f9a # v1.2.0
         with:
           image: ${{ env.IMAGE_NAME }}
           tags: |
