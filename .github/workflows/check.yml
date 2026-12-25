@@ -22,6 +22,7 @@ jobs:
       packages: read
       issues: write
     steps:
-      - uses: Marck/actions/check-image@d12bd46732052ea3e0577eed58b2089dc8233fbf # v1.3.0
+      - uses: Marck/actions/check-image@6502506a809203f39b98ee75dcafbc9483317cdc # v1.4.0
         with:
           image: ghcr.io/marck/anisette-v3-server:latest
+          run-renovate: "true"

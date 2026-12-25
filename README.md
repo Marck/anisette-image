@@ -30,6 +30,8 @@ PR to bump the pin, and CI refuses to publish an image that's missing the provis
 - **Weekly rebuild and check.** Every Monday the image is rebuilt without the build cache, to pick up
   Debian security fixes. `check.yml` then scans it and opens an issue if a high or critical
   vulnerability with a fix is left.
+  Tick a box in that issue to let Renovate install an update it is holding back; `renovate.yml`
+  passes it on.
 - **Smoke gate.** Before publishing, CI builds the image and asserts the server binary, the non-root
   `Alcoholic` user, and the **`/opt/anisette-v3/provisioning`** folder (PR #47) all exist. A pin that
   predates PR #47 fails the build.

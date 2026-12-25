@@ -1,0 +1,26 @@
+name: Run Renovate from an issue
+
+# Passes a box ticked in the issue of the weekly image check on to Renovate's dashboard.
+on:
+  issues:
+    types: [edited]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.issue.number }}
+
+jobs:
+  renovate:
+    # Only the owner's tick, in an issue of the image check. Other edits start no job.
+    if: >-
+      github.event.sender.login == github.repository_owner
+      && github.event.issue.user.login == 'github-actions[bot]'
+      && github.event.issue.state == 'open'
+      && contains(github.event.issue.body, '- [x] <!-- run-renovate=')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: Marck/actions/run-renovate@6502506a809203f39b98ee75dcafbc9483317cdc # v1.4.0
